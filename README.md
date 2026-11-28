@@ -2,7 +2,7 @@
 
 A real-time Android device monitoring dashboard that pulses system stats from your phone to your browser. Built for the Samsung J7 Max, but works with any ADB-connected Android device.
 
-![Dashboard Screenshot]<img  height="410" alt="{F9EECFEB-DF9C-409D-A419-AE54F7190A90}" src="https://github.com/user-attachments/assets/99894add-83d0-41a7-89f4-3f567fd3586c" />
+![Dashboard Screenshot] <img  height="410" alt="A dashboard with showing battery health and percentage" src="https://github.com/user-attachments/assets/99894add-83d0-41a7-89f4-3f567fd3586c" />
 
 
 ## What It Does
@@ -31,7 +31,7 @@ ADB Pulse bridges your Android device and your computer by:
 2. Extract `adb.exe` to a path of your choice
 3. Create `backend\.env` with:
    ```
-   ADB_PATH=C:\full\path\to\adb.exe
+   ADB_PATH=C:\full\path\to\adb.exe (or wherever you have the platform tools extracted)
    ```
    *The backend already includes a default path: `D:\bootablee\platform-tools-latest-windows\platform-tools\adb.exe`*
 
@@ -41,7 +41,7 @@ ADB Pulse bridges your Android device and your computer by:
 
 ```bash
 # Install dependencies for both backend and frontend
-npm install:all
+npm run install:all
 
 # Start the backend server (PORT 3400)
 npm run backend
@@ -101,6 +101,7 @@ cd frontend && npm run dev
 | `Connection refused` | Ensure backend is running on port 3400 |
 | WebSocket disconnects | Check firewall/antivirus blocking port 3400 |
 | Stats not updating | Ensure device stays connected; polling interval is 2s |
+|Intended for local (localhost) use only; do not expose port 3400 publicly|
 
 ## 🛠️ Tech Stack
 
