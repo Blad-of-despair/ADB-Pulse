@@ -6,9 +6,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3400',
-      '/socket.io': {
-        target: 'ws://localhost:3400',
+      '/api': 'http://127.0.0.1:3400',
+      '/ws': {
+        target: 'ws://127.0.0.1:3400',
         ws: true,
       },
     },

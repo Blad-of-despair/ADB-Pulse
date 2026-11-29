@@ -1,13 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Smartphone,
-  Monitor,
   Menu,
   X,
-  Cpu,
-  Battery,
-  MemoryStick,
-  Terminal,
   Activity,
   CheckCircle2,
   Circle,
@@ -17,11 +12,11 @@ import CpuHardwareCard from './components/CpuHardwareCard';
 import MemoryAllocationsCard from './components/MemoryAllocationsCard';
 import ProcessTable from './components/ProcessTable';
 import CpuFreqChart from './components/CpuFreqChart';
-import AdbTerminal from './components/AdbTerminal';
 import ConnectionBanner from './components/ConnectionBanner';
 
-const WS_URL = `ws://${window.location.hostname}:3400`;
-const API_BASE = `http://${window.location.hostname}:3400`;
+const WS_PROTO = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_URL = `${WS_PROTO}//${window.location.host}/ws`;
+const API_BASE = '';
 
 export default function App() {
   const [stats, setStats] = useState(null);
@@ -29,7 +24,6 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [availableDevices, setAvailableDevices] = useState([]);
   const [activeSerial, setActiveSerial] = useState(null);
-  const [terminalOpen, setTerminalOpen] = useState(false);
   const wsRef = useRef(null);
   const reconnectTimer = useRef(null);
 
@@ -86,14 +80,9 @@ export default function App() {
 
   useEffect(() => {
     connect();
-    const onKey = (e) => {
-      if (e.key === 'Escape') setTerminalOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
     return () => {
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       if (wsRef.current) wsRef.current.close();
-      document.removeEventListener('keydown', onKey);
     };
   }, [connect]);
 
@@ -193,13 +182,6 @@ export default function App() {
             </h2>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setTerminalOpen(true)}
-              className="p-2 rounded-lg text-slate-400 hover:text-cyan-400 hover:bg-white/[0.06] transition-colors"
-              title="Open ADB Terminal"
-            >
-              <Terminal size={16} />
-            </button>
             <ConnectionBanner
               connected={connected}
               adbConnected={stats?.connected}
@@ -220,6 +202,10 @@ export default function App() {
             perCoreFrequencies={stats?.perCoreFrequencies}
             temperature={stats?.temperature}
             gpuFreqLevel={stats?.gpuFreqLevel}
+            gpu={stats?.gpu}
+            cpuMaxFreqMhz={stats?.cpuInfo?.maxFreqMhz}
+            coreCount={stats?.cpuInfo?.cores}
+            deviceSerial={stats?.device?.serial}
             deviceError={stats?.device?.error}
           />
 
@@ -230,25 +216,6 @@ export default function App() {
 
         </main>
       </div>
-
-      {terminalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-12 sm:pt-20 bg-black/60 backdrop-blur-sm"
-          onClick={(e) => { if (e.target === e.currentTarget) setTerminalOpen(false); }}
-        >
-          <div className="w-full max-w-4xl mx-4 animate-in">
-            <div className="relative">
-              <button
-                onClick={() => setTerminalOpen(false)}
-                className="absolute -top-3 -right-3 z-10 p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-slate-100 border border-white/[0.06] transition-colors"
-              >
-                <X size={16} />
-              </button>
-              <AdbTerminal deviceError={stats?.device?.error} />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

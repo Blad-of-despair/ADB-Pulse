@@ -1,23 +1,60 @@
 const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
-
-const express = require('express');
+const fs = require('fs');
 const http = require('http');
+const { execFile } = require('child_process');
+const express = require('express');
 const { WebSocketServer } = require('ws');
 const cors = require('cors');
-const fs = require('fs');
-const { fetchAllStats, listDevices, detectDevice, execAdbCommand, getAdbPath, runRawCommands } = require('./adb-parser');
 
-const PORT = process.env.PORT || 3400;
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  require('dotenv').config({ path: envPath });
+}
+
+const {
+  fetchAllStats,
+  listDevices,
+  detectDevice,
+  execAdbArgs,
+  getAdbPath,
+  isValidSerial,
+  runRawCommands,
+  setGpuSpeedLevel,
+  probeGpuFreqBurst,
+} = require('./adb-parser');
+
+const HOST = process.env.HOST || '127.0.0.1';
+const REQUESTED_PORT = Number(process.env.PORT) || 3400;
 const POLL_INTERVAL = 2000;
 const DEVICE_REFRESH_INTERVAL = 5000;
+const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+let sea = null;
+try {
+  const seaMod = require('node:sea');
+  if (seaMod.isSea()) sea = seaMod;
+} catch {
+  // Running in standard Node.js mode
+}
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || LOCAL_ORIGIN_RE.test(origin)) return callback(null, true);
+    return callback(new Error('Cross-origin request blocked'));
+  },
+}));
+app.use(express.json({ limit: '64kb' }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({
+  server,
+  verifyClient(info, done) {
+    const origin = info.origin || info.req?.headers?.origin;
+    if (!origin || LOCAL_ORIGIN_RE.test(origin)) return done(true);
+    return done(false, 403, 'Forbidden origin');
+  },
+});
 
 let latestStats = {
   timestamp: Date.now(),
@@ -36,34 +73,45 @@ let latestStats = {
   activeSerial: null,
 };
 let polling = false;
+let pollInFlight = false;
 let pollTimer = null;
-let activeSerial = null;
 let deviceRefreshTimer = null;
+let activeSerial = null;
+
+function broadcast(payload) {
+  const msg = JSON.stringify(payload);
+  wss.clients.forEach((client) => {
+    if (client.readyState === 1) client.send(msg);
+  });
+}
 
 async function refreshDeviceList() {
   const all = await listDevices().catch(() => []);
   const connected = all.filter(d => d.state === 'device');
-  const payload = {
+  broadcast({
     type: 'devices',
     devices: connected.map(d => ({ serial: d.serial, model: d.info?.model || 'Unknown' })),
     activeSerial,
-  };
-  wss.clients.forEach(c => { if (c.readyState === 1) c.send(JSON.stringify(payload)); });
+  });
   latestStats.devices = connected;
   return connected;
 }
 
 async function pollStats() {
-  if (!polling) return;
+  if (!polling || pollInFlight) return;
+  pollInFlight = true;
   try {
     latestStats = await fetchAllStats(activeSerial);
+    if (!activeSerial && latestStats.device?.connected) {
+      activeSerial = latestStats.device.serial;
+    }
     latestStats.activeSerial = activeSerial;
   } catch {
     latestStats = {
+      ...latestStats,
       timestamp: Date.now(),
       connected: false,
       device: null,
-      devices: latestStats.devices || [],
       deviceInfo: null,
       battery: null,
       batteryHealth: null,
@@ -75,14 +123,10 @@ async function pollStats() {
       governor: null,
       activeSerial,
     };
+  } finally {
+    pollInFlight = false;
   }
-
-  const payload = JSON.stringify(latestStats);
-  wss.clients.forEach(client => {
-    if (client.readyState === 1) {
-      client.send(payload);
-    }
-  });
+  broadcast(latestStats);
 }
 
 function startPolling() {
@@ -125,42 +169,51 @@ app.get('/api/stats', (_req, res) => res.json(latestStats));
 
 app.get('/api/devices', async (_req, res) => {
   const all = await listDevices();
-  res.json({ devices: all.filter(d => d.state === 'device').map(d => ({ serial: d.serial, model: d.info?.model || 'Unknown' })), activeSerial });
+  res.json({
+    devices: all.filter(d => d.state === 'device').map(d => ({ serial: d.serial, model: d.info?.model || 'Unknown' })),
+    activeSerial,
+  });
 });
 
 app.post('/api/select-device', (req, res) => {
   const { serial } = req.body || {};
-  if (!serial) return res.status(400).json({ error: 'serial required' });
+  if (!isValidSerial(serial)) {
+    return res.status(400).json({ error: 'Valid device serial required' });
+  }
   activeSerial = serial;
   console.log(`[server] Switched to device: ${serial}`);
-  wss.clients.forEach(c => {
-    if (c.readyState === 1) c.send(JSON.stringify({ type: 'device-selected', serial }));
-  });
+  broadcast({ type: 'device-selected', serial });
   res.json({ success: true, activeSerial });
 });
 
 app.get('/api/diagnose', async (_req, res) => {
   const result = { adbPath: getAdbPath(), activeSerial };
   try {
-    const version = await execAdbCommand('version');
+    const version = await execAdbArgs(['version']);
     result.adbVersion = version.split('\n')[0];
-  } catch (err) { result.adbVersion = null; result.adbError = err.message; }
+  } catch (err) {
+    result.adbVersion = null;
+    result.adbError = err.message;
+  }
   try {
-    const devices = await execAdbCommand('devices');
-    result.devicesRaw = devices;
-  } catch (err) { result.devicesRaw = null; result.devicesError = err.message; }
+    result.devicesRaw = await execAdbArgs(['devices']);
+  } catch (err) {
+    result.devicesRaw = null;
+    result.devicesError = err.message;
+  }
   const device = await detectDevice(activeSerial);
   result.device = device;
   if (device.connected) {
-    const raw = await runRawCommands(activeSerial);
-    result.raw = raw;
+    result.raw = await runRawCommands(device.serial);
   }
   res.json(result);
 });
 
-app.post('/api/adb/shell', async (req, res) => {
-  const { command } = req.body || {};
-  if (!command) return res.json({ output: 'No command entered', success: false });
+app.post('/api/gpu/speed', async (req, res) => {
+  const level = Number(req.body?.level);
+  if (!Number.isInteger(level) || level < 0 || level > 15) {
+    return res.status(400).json({ error: 'Valid integer GPU level (0-15) required', success: false });
+  }
 
   let serial = activeSerial;
   if (!serial) {
@@ -168,46 +221,123 @@ app.post('/api/adb/shell', async (req, res) => {
     if (device.connected) {
       serial = device.serial;
       activeSerial = serial;
-      console.log(`[server] Auto-selected device for shell: ${serial}`);
     } else {
-      return res.json({ output: 'No device connected', success: false });
+      return res.status(404).json({ error: 'No device connected', success: false });
     }
   }
 
+  const maxLevel = Array.isArray(latestStats?.gpu?.availableFreqsMhz) && latestStats.gpu.availableFreqsMhz.length > 0
+    ? latestStats.gpu.availableFreqsMhz.length - 1
+    : 7;
+  if (level > maxLevel) {
+    return res.status(400).json({ error: `GPU level must be between 0 and ${maxLevel}`, success: false });
+  }
+
   try {
-    const output = await execAdbCommand(`shell ${command}`, serial);
-    res.json({ output: output || '(empty output)', success: true });
+    const result = await setGpuSpeedLevel(serial, level);
+    await pollStats();
+    res.json({ success: true, level: result.level });
   } catch (err) {
-    res.json({ output: err.message, success: false });
+    res.status(400).json({ error: err.message, success: false });
+  }
+});
+
+app.post('/api/gpu/probe', async (_req, res) => {
+  let serial = activeSerial;
+  if (!serial) {
+    const device = await detectDevice();
+    if (device.connected) {
+      serial = device.serial;
+      activeSerial = serial;
+    } else {
+      return res.status(404).json({ error: 'No device connected', success: false });
+    }
+  }
+  try {
+    const probe = await probeGpuFreqBurst(serial);
+    res.json({ success: true, ...probe });
+  } catch (err) {
+    res.status(400).json({ error: err.message, success: false });
   }
 });
 
 app.get('/api/health', (_req, res) => {
   res.json({
-    status: 'ok', uptime: process.uptime(), clients: wss.clients.size,
-    polling, activeSerial, deviceCount: (latestStats.devices || []).filter(d => d.state === 'device').length,
+    status: 'ok',
+    uptime: process.uptime(),
+    clients: wss.clients.size,
+    polling,
+    activeSerial,
+    deviceCount: (latestStats.devices || []).filter(d => d.state === 'device').length,
   });
 });
+
+function setupFrontendServing() {
+  if (sea) {
+    const mimeTypes = {
+      '.html': 'text/html; charset=utf-8',
+      '.js': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+      '.ico': 'image/x-icon',
+      '.json': 'application/json; charset=utf-8',
+    };
+
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) return next();
+      const assetKey = req.path === '/' ? 'dist/index.html' : `dist${req.path}`;
+      try {
+        const buf = Buffer.from(sea.getRawAsset(assetKey));
+        const ext = path.extname(assetKey).toLowerCase();
+        res.type(mimeTypes[ext] || 'application/octet-stream').send(buf);
+      } catch {
+        try {
+          const indexBuf = Buffer.from(sea.getRawAsset('dist/index.html'));
+          res.type('text/html; charset=utf-8').send(indexBuf);
+        } catch {
+          res.status(404).send('Frontend assets not found in bundle');
+        }
+      }
+    });
+    return;
+  }
+
+  const distDir = path.join(__dirname, '../frontend/dist');
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) return next();
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+}
+
+setupFrontendServing();
+
+function openBrowser(url) {
+  if (process.env.NO_OPEN === '1' || process.argv.includes('--no-open')) return;
+  if (process.platform === 'win32') {
+    execFile('rundll32.exe', ['url.dll,FileProtocolHandler', url], { windowsHide: true }, () => {});
+  } else if (process.platform === 'darwin') {
+    execFile('open', [url], () => {});
+  } else {
+    execFile('xdg-open', [url], () => {});
+  }
+}
 
 async function startupCheck() {
   const adbPath = getAdbPath();
   console.log(`[server] ADB path: ${adbPath}`);
   try {
-    await fs.promises.access(adbPath, fs.constants.X_OK);
-    console.log(`[server] ADB binary found and executable`);
-  } catch {
-    console.log(`[server] ⚠ ADB binary not found at: ${adbPath}`);
-    if (adbPath === 'adb' || adbPath === 'adb.exe') {
-      console.log(`[server]   → adb is not in your system PATH`);
-      console.log(`[server]   → Create backend\\.env with: ADB_PATH=C:\\full\\path\\to\\adb.exe`);
-      console.log(`[server]   → Or set: $env:ADB_PATH="C:\\full\\path\\to\\adb.exe"`);
-    }
+    const version = await execAdbArgs(['version']);
+    console.log(`[server] ${version.split('\n')[0]}`);
+    await execAdbArgs(['start-server'], undefined, 15000).catch(() => {});
+  } catch (err) {
+    console.log(`[server] ⚠ ADB failed to execute (${err.message})`);
+    console.log(`[server]   → Ensure Android Platform-Tools (adb) is in PATH or set ADB_PATH`);
     return;
   }
-  try {
-    const version = await execAdbCommand('version');
-    console.log(`[server] ${version.split('\n')[0]}`);
-  } catch { console.log(`[server] ⚠ ADB binary exists but failed to execute`); }
 
   const all = await listDevices();
   const connected = all.filter(d => d.state === 'device');
@@ -218,16 +348,35 @@ async function startupCheck() {
       console.log(`[server]    ${d.serial} — ${d.info?.model || 'Unknown'}`);
     }
   } else {
-    console.log(`[server] ⚠ No device connected — plug in a phone via USB`);
+    console.log('[server] ⚠ No device connected — plug in a phone via USB with USB debugging enabled');
   }
 }
 
-server.listen(PORT, async () => {
-  console.log(`[server] ═══════════════════════════════════════`);
-  console.log(`[server]  Multi-Device Monitor Relay`);
-  console.log(`[server]  Dashboard: http://localhost:${PORT}`);
-  console.log(`[server]  API:       http://localhost:${PORT}/api/stats`);
-  console.log(`[server]  Devices:   http://localhost:${PORT}/api/devices`);
-  console.log(`[server] ═══════════════════════════════════════`);
-  await startupCheck();
-});
+function startServer(port) {
+  server.once('error', (err) => {
+    if (err.code === 'EADDRINUSE' && port !== 0 && !process.env.PORT) {
+      console.log(`[server] Port ${port} in use, selecting an available port...`);
+      startServer(0);
+      return;
+    }
+    console.error(`[server] Failed to start: ${err.message}`);
+    process.exit(1);
+  });
+
+  server.listen(port, HOST, async () => {
+    const actualPort = server.address().port;
+    const url = `http://${HOST}:${actualPort}`;
+    console.log('[server] ═══════════════════════════════════════');
+    console.log('[server]  ADB Pulse — Multi-Device Monitor');
+    console.log(`[server]  Dashboard: ${url}`);
+    console.log(`[server]  API:       ${url}/api/stats`);
+    console.log(`[server]  Devices:   ${url}/api/devices`);
+    console.log('[server] ═══════════════════════════════════════');
+    await startupCheck();
+    if (sea || process.argv.includes('--open')) {
+      openBrowser(url);
+    }
+  });
+}
+
+startServer(REQUESTED_PORT);

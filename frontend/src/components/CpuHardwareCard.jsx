@@ -1,4 +1,5 @@
-import { Cpu, ShieldCheck, ShieldAlert, Gauge, Hash, AlertCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Cpu, ShieldCheck, ShieldAlert, Gauge, Hash, AlertCircle, Zap, Activity } from 'lucide-react';
 
 const deviceMessages = {
   no_device: ['No Device Detected', 'Connect your J7 Max via USB with USB Debugging enabled'],
@@ -21,6 +22,49 @@ function cpuTextColor(pct) {
 }
 
 export default function CpuHardwareCard({ cpu, cpuInfo, governor, gpu, deviceError }) {
+  const [settingLevel, setSettingLevel] = useState(null);
+  const [gpuError, setGpuError] = useState(null);
+  const [probing, setProbing] = useState(false);
+  const [probeResult, setProbeResult] = useState(null);
+
+  const applyGpuLevel = async (level) => {
+    setSettingLevel(level);
+    setGpuError(null);
+    try {
+      const res = await fetch('/api/gpu/speed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setGpuError(data.error || 'Failed to update GPU speed');
+      }
+    } catch (err) {
+      setGpuError(err.message);
+    } finally {
+      setSettingLevel(null);
+    }
+  };
+
+  const runGpuProbe = async () => {
+    setProbing(true);
+    setGpuError(null);
+    try {
+      const res = await fetch('/api/gpu/probe', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setGpuError(data.error || 'Probe failed');
+      } else {
+        setProbeResult(data);
+      }
+    } catch (err) {
+      setGpuError(err.message);
+    } finally {
+      setProbing(false);
+    }
+  };
+
   if (!cpu) {
     const msg = deviceMessages[deviceError];
     return (
@@ -105,14 +149,20 @@ export default function CpuHardwareCard({ cpu, cpuInfo, governor, gpu, deviceErr
       </div>
 
       {gpu && (
-        <div className="glass rounded-xl px-4 py-3 border border-white/[0.06]">
-          <div className="flex items-center justify-between mb-1.5">
+        <div className="glass rounded-xl px-4 py-3 border border-white/[0.06] space-y-3">
+          <div className="flex items-center justify-between gap-2">
             <span className="stat-label flex items-center gap-1.5">
               <Cpu size={10} className="text-cyan-400" />
               GPU
+              {gpu.currentFreqMhz != null && (
+                <span className="font-mono text-[11px] font-semibold text-cyan-300 ml-1">
+                  {gpu.currentFreqMhz} MHz{gpu.currentLevel != null ? ` (Lvl ${gpu.currentLevel})` : ''}
+                </span>
+              )}
             </span>
-            <span className="text-xs text-slate-500">{gpu.model || ''}</span>
+            <span className="text-xs text-slate-500 truncate">{gpu.model || ''}</span>
           </div>
+
           {gpu.usagePercent != null ? (
             <div className="flex items-center gap-3">
               <div className="flex-1 h-2 glass rounded-full overflow-hidden">
@@ -121,12 +171,84 @@ export default function CpuHardwareCard({ cpu, cpuInfo, governor, gpu, deviceErr
                   style={{ width: `${Math.min(gpu.usagePercent, 100)}%` }}
                 />
               </div>
-              <span className="font-mono text-xs font-semibold text-cyan-400 w-10 text-right">
+              <span className="font-mono text-xs font-semibold text-cyan-400 w-12 text-right">
                 {gpu.usagePercent.toFixed(1)}%
               </span>
             </div>
           ) : (
             <div className="text-[10px] text-slate-500">Usage data unavailable</div>
+          )}
+
+          {gpu.canControlSpeed && Array.isArray(gpu.availableFreqsMhz) && gpu.availableFreqsMhz.length > 0 && (
+            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1">
+                  <Zap size={10} />
+                  Rooted GPU Speed Cap
+                </span>
+                {gpu.hasGpufreqProbe && (
+                  <button
+                    onClick={runGpuProbe}
+                    disabled={probing}
+                    className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.05] hover:bg-cyan-500/20 text-cyan-300 border border-white/[0.08] transition-colors flex items-center gap-1 disabled:opacity-50"
+                    title="Sample live GPU frequency at 50ms intervals for 2s"
+                  >
+                    <Activity size={10} />
+                    {probing ? 'Probing...' : 'Probe Spikes'}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {gpu.availableFreqsMhz.map((mhz, level) => {
+                  const active = gpu.upboundLevel === level;
+                  const busy = settingLevel === level;
+                  const isMin = level === 0;
+                  const isMax = level === gpu.availableFreqsMhz.length - 1;
+                  return (
+                    <button
+                      key={level}
+                      onClick={() => applyGpuLevel(level)}
+                      disabled={settingLevel !== null}
+                      className={`px-2 py-1.5 rounded-lg border text-left transition-all disabled:opacity-50 ${
+                        active
+                          ? (isMax
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                              : 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300')
+                          : 'bg-white/[0.03] border-white/[0.06] text-slate-400 hover:bg-white/[0.07] hover:text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-mono font-semibold">
+                        <span>{busy ? '...' : `${mhz}`}</span>
+                        <span className="text-[9px] opacity-75">
+                          {isMax ? 'MAX' : isMin ? 'MIN' : `L${level}`}
+                        </span>
+                      </div>
+                      <div className="text-[9px] text-slate-500 font-mono">
+                        Lvl {level} · MHz
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[10px] text-slate-500">
+                Higher level = faster GPU cap:{' '}
+                <span className="text-amber-400 font-mono">Lvl 0</span> ({gpu.availableFreqsMhz[0]} MHz Min) →{' '}
+                <span className="text-emerald-400 font-mono">Lvl {gpu.availableFreqsMhz.length - 1}</span> ({gpu.availableFreqsMhz[gpu.availableFreqsMhz.length - 1]} MHz MAX).
+              </p>
+
+              {probeResult && (
+                <div className="text-[10px] font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                  <span>2s Probe ({probeResult.samplesMhz.length} samples):</span>
+                  <span>Min {probeResult.minMhz} · Avg {probeResult.avgMhz} · Peak {probeResult.maxMhz} MHz</span>
+                </div>
+              )}
+
+              {gpuError && (
+                <p className="text-[10px] text-red-400 font-mono">{gpuError}</p>
+              )}
+            </div>
           )}
         </div>
       )}
