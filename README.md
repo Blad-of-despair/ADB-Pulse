@@ -1,127 +1,126 @@
 # ADB Pulse
 
-A real-time Android device monitoring dashboard that pulses system stats from your phone to your browser. Built for the Samsung J7 Max, but works with any ADB-connected Android device.
+A real-time Android device monitoring dashboard that streams live system telemetry from your phone to your browser over ADB. Originally tailored for the Samsung J7 Max (`mt6757`), and compatible with any ADB-connected Android device (rooted or non-rooted).
 
-![Dashboard Screenshot] <img  height="410" alt="A dashboard with showing battery health and percentage" src="https://github.com/user-attachments/assets/99894add-83d0-41a7-89f4-3f567fd3586c" />
-
+<img height="410" alt="ADB Pulse dashboard showing battery health and system telemetry" src="https://github.com/user-attachments/assets/99894add-83d0-41a7-89f4-3f567fd3586c" />
 
 ## What It Does
 
-ADB Pulse bridges your Android device and your computer by:
+ADB Pulse bridges your Android device and PC over local USB debugging (`127.0.0.1`) with:
 
-- **Fetching live stats** via ADB: battery level/health, CPU usage & frequency, GPU usage, memory, temperature, and running processes
-- **Device switching** - select from available connected devices
-- **ADB terminal** - run shell commands directly from the browser
-- **WebSocket streaming** - real-time updates without refresh
-- **Diagnostic tools** - ADB version, device detection, raw command execution
+- **Live WebSocket telemetry** — updates every 2 seconds without page reloads
+- **Multi-device switching** — automatically detects and switches between connected ADB devices
+- **Dual CPU frequency views** — **Cluster + Bars** trend chart (with hover inspection and BIG/LITTLE cluster averages) and a **Core Grid** mini-sparkline view
+- **GPU monitor & chart** — toggleable GPU activity/frequency timeline, plus **Rooted GPU Speed Cap** (`Lvl 0`–`Lvl 7`) and **2s Spike Probe** on supported rooted MediaTek devices
+- **Battery health & cycles** — level, voltage, thermal readout, health status, and charge cycles (with root sysfs / Samsung `/efs` fallback)
+- **Memory & top processes** — RAM breakdown (used, free, buffers, cached) and top 8 CPU-consuming processes
 
 ## 📋 Requirements
 
-| Item | Minimum |
-|------|---------|
-| **OS** | Windows 10/11 (Linux/macOS compatible with path adjustments) |
-| **ADB** | Android Debug Bridge installed and in PATH or specified via `.env` |
-| **Device** | Samsung J7 Max (or any Android device with ADB enabled) |
-| **USB** | Device connected via USB with USB debugging enabled |
-| **Node.js** | v18+ (for backend & frontend) |
+| Item | Requirement |
+|------|-------------|
+| **OS** | Windows 10/11 (source also runs on Linux/macOS) |
+| **ADB** | Android Platform-Tools (`adb`) installed in `PATH`, placed beside `ADB-Pulse.exe`, or set via `ADB_PATH` |
+| **Device** | Any Android device with **USB Debugging** enabled (root optional; unlocks MediaTek GED GPU frequency/cap controls) |
+| **Node.js** | **Only needed to run from source or build the `.exe`** — Node.js v24+ (for Node SEA `.exe` bundling) |
 
 ### ADB Setup
 
-1. Download [Platform-Tools](https://developer.android.com-studio/releases/platform-tools)
-2. Extract `adb.exe` to a path of your choice
-3. Create `backend\.env` with:
+1. Download [Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and extract it.
+2. Either add the `platform-tools` folder to your system `PATH`, place `adb.exe` next to `ADB-Pulse.exe`, or create `backend\.env` with:
+   ```env
+   ADB_PATH=C:\full\path\to\adb.exe
    ```
-   ADB_PATH=C:\full\path\to\adb.exe (or wherever you have the platform tools extracted)
-   ```
-   *The backend already includes a default path: `D:\bootablee\platform-tools-latest-windows\platform-tools\adb.exe`*
+3. On your phone, enable **Settings → Developer options → USB debugging** and accept the RSA prompt when connected.
 
-4. Enable on your phone: **Settings → Developer options → USB debugging**
+## 🚀 Quick Start
 
-## 🚀 Getting Started
+### Option 1: Standalone Windows Executable (`ADB-Pulse.exe`)
+
+1. Download `ADB-Pulse.exe` from the repository's **Releases** page (or build it yourself with `npm run build:exe`).
+2. Connect your phone via USB with USB Debugging enabled.
+3. Double-click `ADB-Pulse.exe` — it starts the local server on `http://127.0.0.1:3400` and opens the dashboard in your default browser automatically.
+
+> **Flags / Environment Variables:** Pass `--no-open` (or `NO_OPEN=1`) to skip auto-opening the browser, or set `PORT` to use a custom port.
+
+### Option 2: Run From Source (Development)
 
 ```bash
 # Install dependencies for both backend and frontend
 npm run install:all
 
-# Start the backend server (PORT 3400)
+# Build the frontend static bundle (served at http://127.0.0.1:3400)
+npm run build
+
+# Start the backend server (http://127.0.0.1:3400)
 npm run backend
 
-# Start the frontend dev server (PORT 5173)
+# Optional: run Vite dev server with hot reload (http://localhost:5173)
 npm run frontend
-
-# Open http://localhost:5173
-```
-
-Or start everything manually:
-```bash
-# Terminal 1
-cd backend && npm start
-
-# Terminal 2  
-cd frontend && npm run dev
 ```
 
 ## 🛠️ Features
 
 | Feature | Description |
 |---------|-------------|
-| **Battery Card** | Level, voltage, temperature, health status, charge cycles |
-| **CPU Hardware** | Core count, max frequency, current governor |
-| **CPU Frequency Chart** | Per-core real-time frequencies & temperature |
-| **Memory Card** | Total/used/free memory with buffers & cache |
-| **Process Table** | Top 8 processes by CPU usage with PID & name |
-| **GPU Monitor** | Usage percentage & model (Adreno/Mali/Unknown) |
-| **ADB Terminal** | Run shell commands directly from the interface |
-| **Device Switching** | Select from multiple connected devices |
-| **Diagnostics** | ADB version, device status, raw command output |
+| **Battery Card** | Charge %, voltage (mV/V), temperature (°C), health badge, technology, and charge cycles |
+| **CPU & Hardware** | Core count, max frequency, governor protection status, and GPU load/frequency |
+| **Rooted GPU Speed Cap** | Shown only on supported rooted MediaTek GED devices (`Lvl 0 = 270 MHz Min` → `Lvl 7 = 1000 MHz MAX`) |
+| **GPU Spike Probe** | Samples `/proc/gpufreq/gpufreq_var_dump` every 50 ms for 2 seconds to capture min/avg/peak MHz |
+| **CPU Frequencies Chart** | Switch between **Cluster + Bars** (default, with hover tooltip) and **Core Grid** sparklines |
+| **GPU Chart Toggle** | Optional GPU load % and MHz timeline inside the frequency card |
+| **Memory Allocations** | Total, used, available, buffers, and cached RAM |
+| **Process Table** | Top 8 processes by CPU usage with PID and name |
+| **Device Switching** | Switch active target when multiple phones are connected |
 
 ## 📡 API Endpoints
 
+All endpoints are bound to `127.0.0.1` (localhost-only) with strict `localhost`/`127.0.0.1` CORS and WebSocket origin checks:
+
 | Endpoint | Description |
 |----------|-------------|
-| `GET /api/stats` | Latest system statistics |
+| `GET /api/stats` | Latest system statistics snapshot |
 | `GET /api/devices` | List connected ADB devices |
-| `POST /api/select-device` | Switch active device (body: `{serial}`) |
-| `GET /api/diagnose` | ADB version, device list, raw output |
-| `POST /api/adb/shell` | Execute shell command (`{command}`) |
-| `GET /api/health` | Server status & uptime |
+| `POST /api/select-device` | Switch active device (`{ "serial": "..." }`) |
+| `POST /api/gpu/speed` | Set rooted MTK GED GPU cap level (`{ "level": 0..7 }`) |
+| `POST /api/gpu/probe` | Run a 2-second 50 ms GPU frequency spike probe |
+| `GET /api/diagnose` | ADB path, version, device list, and raw diagnostic output |
+| `GET /api/health` | Server status, uptime, client count, and active serial |
 
-## 📊 Data Refresh
+## 🔒 Security Design
 
-- Stats polled every **2 seconds**
-- Device list refreshed every **5 seconds**
-- WebSocket pushes updates to all connected clients automatically
+- Binds exclusively to `127.0.0.1` (not exposed to the local network)
+- Rejects cross-origin HTTP and WebSocket requests from external sites
+- Executes `adb` via `execFile` (no host shell interpolation) with strict device serial validation (`[a-zA-Z0-9._:-]+`)
+- Arbitrary ADB shell execution is disabled from both the UI and API
+
+## 📦 Building the Standalone `.exe`
+
+Requires Node.js v24+ (uses `esbuild` + Node.js Single Executable Applications):
+
+```bash
+npm run install:all
+npm run build
+npm run build:exe
+```
+
+This outputs the self-contained executable at `dist/ADB-Pulse.exe` with the frontend bundled inside.
 
 ## 🔧 Troubleshooting
 
 | Issue | Fix |
 |-------|-----|
-| `ADB binary not found` | Set `ADB_PATH` in `backend\.env` to your `adb.exe` location |
-| `No device connected` | Enable USB debugging on phone; try different USB cable/port |
-| `Connection refused` | Ensure backend is running on port 3400 |
-| WebSocket disconnects | Check firewall/antivirus blocking port 3400 |
-| Stats not updating | Ensure device stays connected; polling interval is 2s |
-|Intended for local (localhost) use only; do not expose port 3400 publicly|
+| `ADB failed to execute` | Ensure `adb` is in your system `PATH`, placed beside `ADB-Pulse.exe`, or set via `ADB_PATH` |
+| `No device connected` | Enable USB Debugging on the phone and try another USB port/cable |
+| `Device Unauthorized` | Unlock the phone and accept the **Allow USB debugging** prompt |
+| `GPU telemetry unavailable` | Non-rooted Android devices restrict kernel GPU sysfs nodes; CPU, battery, RAM, and processes still work normally |
 
 ## 🛠️ Tech Stack
 
-- **Backend**: Node.js, Express, WS (WebSocket), dotenv, cors
-- **Frontend**: React, Vite, Tailwind CSS, Lucide React icons
-- **Data**: ADB shell commands, dumpsys, sysfs, /proc interfaces
-
-## 📦 Build & Deploy
-
-```bash
-# Build frontend for production
-npm run build
-
-# The dist/ folder contains static files ready for any web server
-```
-
-## 🙌 Credits
-
-Inspired by the need to monitor Samsung J7 Max device performance in real-time. ADB commands parsed from Android's dumpsys, sysfs, and /proc interfaces.
+- **Backend**: Node.js, Express, `ws` (WebSocket), `cors`, `dotenv`
+- **Frontend**: React 18, Vite, Tailwind CSS, Lucide React
+- **Bundling**: `esbuild` + Node.js Single Executable Application (SEA) + `postject`
 
 ---
 
-*Made with ❤️ for developers who love digging into their device's internals.*
+*Built for real-time Android hardware diagnostics over ADB.*
