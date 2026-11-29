@@ -2,7 +2,7 @@
 
 A real-time Android device monitoring dashboard that streams live system telemetry from your phone to your browser over ADB. Originally tailored for the Samsung J7 Max (`mt6757`), and compatible with any ADB-connected Android device (rooted or non-rooted).
 
-<img height="410" alt="ADB Pulse dashboard showing battery health and system telemetry" src="https://github.com/user-attachments/assets/99894add-83d0-41a7-89f4-3f567fd3586c" />
+<img height="410" alt="ADB Pulse dashboard showing battery health and system telemetry" src="https://github.com/user-attachments/assets/f151b82d-491e-4c46-9192-bbb9e936c30b" />
 
 ## What It Does
 
